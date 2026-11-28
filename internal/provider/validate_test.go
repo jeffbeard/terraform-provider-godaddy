@@ -178,6 +178,17 @@ func TestValidateIdentityIsWhatImportChecks(t *testing.T) {
 	if problems := validateIdentity("Example.org", "NS", "WWW"); len(problems) != 3 {
 		t.Errorf("got %d problems, want 3 (domain, type, name): %+v", len(problems), problems)
 	}
+	// An import ID has no records, so the rules that tie a name to a type
+	// have to be checked from the type and name alone.
+	for _, id := range [][3]string{{"example.org", "CNAME", "@"}, {"example.org", "SRV", "_sip._tcp"}, {"example.org", "SRV", "_sip._tcp.host"}} {
+		problems := validateIdentity(id[0], id[1], id[2])
+		if len(problems) != 1 || problems[0].Attr != "name" {
+			t.Errorf("%v: got %+v, want one problem on name", id, problems)
+		}
+	}
+	if problems := validateIdentity("example.org", "TXT", "_sip._tcp"); len(problems) != 0 {
+		t.Errorf("a TXT record at _sip._tcp was rejected: %+v", problems)
+	}
 }
 
 // One unknown value must not hide a mistake in a known one. A value is
@@ -204,6 +215,9 @@ func TestValidateKnown(t *testing.T) {
 		{"an unknown type does not hide a bad domain", "A", func(g *group) { g.Type = ""; g.Domain = "Example.org" }, unknowns{kind: true}, "domain", `as "example.org"`},
 		{"an unknown record set is not reported as empty", "A", func(g *group) { g.Records = nil }, unknowns{records: true}, "", ""},
 		{"an unknown name is not checked", "CNAME", func(g *group) { g.Name = "" }, unknowns{name: true}, "", ""},
+		{"an unknown record set does not hide a CNAME at the apex", "CNAME", func(g *group) { g.Name = "@"; g.Records = nil }, unknowns{records: true}, "name", "cannot be at"},
+		{"an unknown record set does not hide an SRV name with a service", "SRV", func(g *group) { g.Name = "_sip._tcp"; g.Records = nil }, unknowns{records: true}, "name", "their own fields"},
+		{"an unknown type skips the rules that depend on it", "CNAME", func(g *group) { g.Type = ""; g.Name = "@" }, unknowns{kind: true}, "", ""},
 		{"an unknown ttl is not checked", "A", func(g *group) { g.TTL = 0 }, unknowns{ttl: true}, "", ""},
 		{"an unknown domain is not checked", "A", func(g *group) { g.Domain = "" }, unknowns{domain: true}, "", ""},
 	}

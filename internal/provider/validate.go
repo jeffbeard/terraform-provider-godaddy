@@ -80,6 +80,10 @@ func validateKnown(g group, u unknowns) []problem {
 	if !u.name {
 		if detail := nameProblem(g.Name, g.Domain); detail != "" {
 			problems = append(problems, problem{"name", "Invalid record name", detail})
+		} else if !u.kind {
+			if detail := typedNameProblem(g.Type, g.Name); detail != "" {
+				problems = append(problems, problem{"name", "Invalid record name", detail})
+			}
 		}
 	}
 	if !u.ttl && g.TTL < minTTL {
@@ -120,8 +124,29 @@ func validateIdentity(domain, recordType, name string) []problem {
 	}
 	if detail := nameProblem(name, domain); detail != "" {
 		problems = append(problems, problem{"name", "Invalid record name", detail})
+	} else if detail := typedNameProblem(recordType, name); detail != "" {
+		problems = append(problems, problem{"name", "Invalid record name", detail})
 	}
 	return problems
+}
+
+// typedNameProblem checks the rules a name has to meet for one record type.
+// It depends only on the type and the name, so import can apply it to an
+// import ID, which has no records.
+func typedNameProblem(recordType, name string) string {
+	switch recordType {
+	case api.CNameType:
+		if name == "@" {
+			return "A CNAME cannot be at \"@\", the domain itself."
+		}
+	case api.SRVType:
+		labels := strings.Split(name, ".")
+		if len(labels) >= 2 && strings.HasPrefix(labels[0], "_") && strings.HasPrefix(labels[1], "_") {
+			return fmt.Sprintf("name %q starts with a service and a protocol. GoDaddy keeps those in their own fields: put %q in service and %q in protocol, and set name to what is left, or to \"@\".",
+				name, labels[0], labels[1])
+		}
+	}
+	return ""
 }
 
 func supportedTypes() string {
@@ -255,21 +280,8 @@ func validateRecords(g group, u unknowns) []problem {
 		seen[r.String()] = true
 	}
 
-	switch g.Type {
-	case api.CNameType:
-		if len(g.Records) != 1 {
-			add("record", "Too many records", "A CNAME group has exactly one record; this one has %d.", len(g.Records))
-		}
-		if !u.name && g.Name == "@" {
-			add("name", "Invalid record name", "A CNAME cannot be at \"@\", the domain itself.")
-		}
-	case api.SRVType:
-		labels := strings.Split(g.Name, ".")
-		if !u.name && len(labels) >= 2 && strings.HasPrefix(labels[0], "_") && strings.HasPrefix(labels[1], "_") {
-			add("name", "Invalid record name",
-				"name %q starts with a service and a protocol. GoDaddy keeps those in their own fields: put %q in service and %q in protocol, and set name to what is left, or to \"@\".",
-				g.Name, labels[0], labels[1])
-		}
+	if g.Type == api.CNameType && len(g.Records) != 1 {
+		add("record", "Too many records", "A CNAME group has exactly one record; this one has %d.", len(g.Records))
 	}
 
 	used := map[string]bool{}

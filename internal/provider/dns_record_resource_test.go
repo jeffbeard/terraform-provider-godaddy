@@ -553,12 +553,14 @@ func TestDNSRecord_domainIsReadOncePerRun(t *testing.T) {
 func TestDNSRecord_importRejectsBadIDs(t *testing.T) {
 	f := newFakeGoDaddy(t)
 	cases := map[string]string{
-		"example.org/MX":       "must be domain/type/name",
-		"a/b/example.org/MX/@": "must be domain/type/name",
-		"/example.org/MX/@":    "customer is empty",
-		"Example.org/MX/@":     `as "example.org"`,
-		"example.org/NS/@":     "NS records are not managed",
-		"example.org/MX/MAIL":  `as "mail"`,
+		"example.org/MX":            "must be domain/type/name",
+		"a/b/example.org/MX/@":      "must be domain/type/name",
+		"/example.org/MX/@":         "customer is empty",
+		"Example.org/MX/@":          `as "example.org"`,
+		"example.org/NS/@":          "NS records are not managed",
+		"example.org/MX/MAIL":       `as "mail"`,
+		"example.org/CNAME/@":       "A CNAME cannot be at",
+		"example.org/SRV/_sip._tcp": "their own fields",
 	}
 	var steps []resource.TestStep
 	for id, want := range cases {
