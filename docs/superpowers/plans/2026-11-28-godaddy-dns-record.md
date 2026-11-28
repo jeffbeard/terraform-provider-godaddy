@@ -1429,8 +1429,8 @@ func isLowerAlphanumeric(s string) bool {
 
 - [ ] **Step 4: Run them to see them pass**
 
-Run: `go test ./internal/provider -run 'Valid|Customer' -count=1 && make lint`
-Expected: `ok  	github.com/n3integration/terraform-provider-godaddy/internal/provider` and `0 issues.`
+Run: `go test ./internal/provider -run 'Valid|Customer' -count=1 ; make lint`
+Expected: `ok  	github.com/n3integration/terraform-provider-godaddy/internal/provider` from the tests. Until Task 7 wires the resource in, lint may report `unused` for a function that a later task calls (`describe`, `toAPI`, `groupLocks`, `providerData` and the like). That is expected here. Any other finding is not.
 
 - [ ] **Step 5: Commit**
 
@@ -2021,8 +2021,8 @@ func (c *nameserverCache) servedElsewhere(ctx context.Context, client *api.Clien
 
 - [ ] **Step 5: Run them to see them pass**
 
-Run: `go test ./internal/provider -race -count=1 && make lint`
-Expected: `ok  	github.com/n3integration/terraform-provider-godaddy/internal/provider` and `0 issues.`
+Run: `go test ./internal/provider -race -count=1 ; make lint`
+Expected: `ok  	github.com/n3integration/terraform-provider-godaddy/internal/provider` from the tests. Until Task 7 wires the resource in, lint may report `unused` for a function that a later task calls (`describe`, `toAPI`, `groupLocks`, `providerData` and the like). That is expected here. Any other finding is not.
 
 - [ ] **Step 6: Commit**
 
@@ -2630,8 +2630,8 @@ func joinInts(values []int64) string {
 
 - [ ] **Step 4: Run them to see them pass**
 
-Run: `go test ./internal/provider -race -count=1 && make lint`
-Expected: `ok  	github.com/n3integration/terraform-provider-godaddy/internal/provider` and `0 issues.`
+Run: `go test ./internal/provider -race -count=1 ; make lint`
+Expected: `ok  	github.com/n3integration/terraform-provider-godaddy/internal/provider` from the tests. Until Task 7 wires the resource in, lint may report `unused` for a function that a later task calls (`describe`, `toAPI`, `groupLocks`, `providerData` and the like). That is expected here. Any other finding is not.
 
 - [ ] **Step 5: Prove the lock test can fail**
 
