@@ -32,6 +32,9 @@ func TestMuxServesBothProviders(t *testing.T) {
 	if _, ok := resp.ResourceSchemas["godaddy_domain_record"]; !ok {
 		t.Error("godaddy_domain_record is not served; the SDKv2 half is missing")
 	}
+	if _, ok := resp.ResourceSchemas["godaddy_dns_record"]; !ok {
+		t.Error("godaddy_dns_record is not served; the framework half is missing")
+	}
 	for _, name := range []string{"token", "key", "secret", "baseurl"} {
 		found := false
 		for _, a := range resp.Provider.Block.Attributes {
