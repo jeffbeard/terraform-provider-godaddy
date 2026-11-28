@@ -4105,6 +4105,7 @@ It reads the whole zone with `GetDomainRecords`, the old resource's read call. T
 
 **Files:**
 - Test: `internal/provider/dns_record_acc_test.go`
+- Modify: `go.sum`
 
 - [ ] **Step 1: Write the test**
 
@@ -4222,6 +4223,8 @@ func TestAccDNSRecord_live(t *testing.T) {
 
 - [ ] **Step 2: Verify it compiles and skips**
 
+First run `go mod tidy`. This test is the first file to import the testing module's `acctest` package, which needs a module (`golang.org/x/term`) that `go.sum` does not list yet. Expect two lines added to `go.sum`.
+
 Run: `go vet ./internal/provider && go test ./internal/provider -run TestAcc -count=1 -v 2>&1 | tail -4`
 Expected:
 
@@ -4238,7 +4241,7 @@ Expected: `1`. `TF_ACC=0` must not run a test that writes to a real zone.
 - [ ] **Step 3: Commit**
 
 ```bash
-git add internal/provider/dns_record_acc_test.go
+git add internal/provider/dns_record_acc_test.go go.sum
 git commit -m "test: add a live acceptance test for godaddy_dns_record"
 ```
 
