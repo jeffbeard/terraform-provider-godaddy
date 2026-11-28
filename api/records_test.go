@@ -189,3 +189,31 @@ func TestGetRecordGroupForSRVStopsOnError(t *testing.T) {
 		t.Errorf("records %v, err %v", records, err)
 	}
 }
+
+// A 200 with no JSON array is not "no records". GoDaddy answers "[]" for an
+// empty group; anything else must be an error, because callers drop or
+// create a group on the strength of an empty answer.
+func TestGetRecordGroupRejectsAnAnswerThatIsNotAList(t *testing.T) {
+	for name, body := range map[string]string{"an empty body": "", "null": "null"} {
+		t.Run(name, func(t *testing.T) {
+			f := &fakeAPI{}
+			f.on("GET /v1/domains/example.org/records/A/www", reply{status: 200, body: body})
+			f.on("GET /v1/domains/example.org/records?limit=500&offset=1", reply{status: 200, body: body})
+			c, _ := testClient(t, f)
+
+			if _, err := c.GetRecordGroup(context.Background(), "", "example.org", "A", "www"); err == nil {
+				t.Error("a per-name read accepted it as an empty group")
+			}
+			if _, err := c.GetRecordGroup(context.Background(), "", "example.org", "SRV", "@"); err == nil {
+				t.Error("an SRV read accepted it as an empty zone")
+			}
+		})
+	}
+
+	f := &fakeAPI{}
+	f.on("GET /v1/domains/example.org/records/A/www", reply{status: 200, body: "[]"})
+	c, _ := testClient(t, f)
+	if records, err := c.GetRecordGroup(context.Background(), "", "example.org", "A", "www"); err != nil || len(records) != 0 {
+		t.Errorf("an empty list gave %v, %v; want no records and no error", records, err)
+	}
+}

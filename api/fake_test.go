@@ -18,8 +18,8 @@ type reply struct {
 }
 
 // fakeAPI answers each request with the next reply queued for its
-// "METHOD path?query" key, or with 200 and an empty body when none is
-// queued. It records what it received.
+// "METHOD path?query" key. When none is queued it answers 200: with "[]" for
+// a GET, with an empty body otherwise. It records what it received.
 type fakeAPI struct {
 	mu       sync.Mutex
 	requests []string           // "METHOD path?query body"
@@ -52,6 +52,10 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		next, f.queue[key] = q[0], q[1:]
 	} else {
 		next = reply{status: http.StatusOK}
+		if r.Method == http.MethodGet {
+			// What GoDaddy answers when a list read finds nothing.
+			next.body = "[]"
+		}
 	}
 	f.mu.Unlock()
 
@@ -59,7 +63,7 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set(k, v)
 	}
 	w.WriteHeader(next.status)
-	io.WriteString(w, next.body)
+	_, _ = io.WriteString(w, next.body)
 }
 
 // testClient returns a client pointed at the fake, with the one-second

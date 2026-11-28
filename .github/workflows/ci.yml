@@ -1,4 +1,4 @@
-# Runs build, vet, and unit tests on every pull request and on pushes to main.
+# Runs build, vet, lint, and tests on every pull request and on pushes to main.
 # Integration tests (build tag "integration") need live GoDaddy credentials and
 # are compiled here but never run.
 name: ci
@@ -24,6 +24,14 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.27.4'
+      # The resource tests in internal/provider drive a real Terraform binary
+      # against a fake GoDaddy on localhost. The wrapper script must be off:
+      # it changes the binary's output and breaks the test framework.
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: '1.16.0'
+          terraform_wrapper: false
       - name: Check go.mod is tidy
         run: go mod tidy -diff
       - name: Build
@@ -34,6 +42,21 @@ jobs:
           go vet -tags integration ./api
       - name: Test
         run: go test -race -count=1 ./...
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.4'
+      - name: Lint
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.14.0
   release-config:
     runs-on: ubuntu-latest
     steps:

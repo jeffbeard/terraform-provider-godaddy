@@ -288,6 +288,14 @@ Added after P18, where GoDaddy's default `_domainconnect` CNAME survived a type-
 - **Restore:** `PUT /records/CNAME/_domainconnect` with the original target returned 200 and the record read back as before.
 - **Conclusion:** through the per-name endpoints `_domainconnect` is an ordinary record. It can be changed, deleted and recreated, and GoDaddy does not recreate it on its own within a minute. Its survival in P18 is a property of the type-wide replace, not protection of the record.
 
+### Live acceptance run: SRV records in the whole-zone list
+
+Not a probe. `TestAccDNSRecord_live` (`internal/provider/dns_record_acc_test.go`) passed against GoDaddy on 2026-11-28, in 41 seconds, on `probe-zone.example`. It created, changed, imported and destroyed one TXT group and one SRV group at a random `_tfacc-` name, and the zone outside that name was identical before and after.
+
+- **What it settles:** `godaddy_dns_record` reads an SRV group from the whole-zone list, `GET /records?limit=500&offset=N`, keeping records whose `type` is `SRV` and whose `name` is its own. P14 and P15 saw SRV records only in the per-type list, and P7 and P12 read the whole-zone list on a zone with no SRV records, so nothing had shown that the whole-zone list includes them.
+- **Evidence:** this is inferred from the test passing; no response was recorded. Had the list left the SRV record out, or returned it under another name, the read after create would have found no group, the plan that follows every apply would not have been empty, and the import step would have found nothing to import. All three passed.
+- **Not covered:** an SRV record whose `data` is `@`, SRV records for two services at one name, and a zone large enough to need a second page.
+
 ## What the probes mean for the 1.11.0 design
 
 Compared with `docs/superpowers/specs/2026-11-26-safe-dns-resources-design.md` on 2026-11-27. "Needs spec change" lines come first.

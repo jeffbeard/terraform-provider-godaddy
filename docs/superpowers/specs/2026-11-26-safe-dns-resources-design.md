@@ -302,7 +302,7 @@ share a lock.
    (a parked apex A record and `www` and `_domainconnect` CNAMEs), which must be imported rather
    than created.
 4. `ReplaceRecordGroup` with the configured values.
-5. Read the group back and store what GoDaddy returned (see "Reading after a write").
+5. Read the group back and compare it with what was written (see "Reading after a write").
 
 If step 4 fails after its last retry, the provider reads the group once more. If the group now
 equals the configured values, the write did succeed; that read is stored as the result and step 5
@@ -367,8 +367,10 @@ Create and update read the group immediately after writing and store the result.
 no stale read in 20 writes and 4 deletes, each followed at once by a read, so there is no polling.
 Once a write has succeeded, the operation never returns without saving state, because records
 that exist at GoDaddy but not in state make the next apply refuse to continue. If the read-back
-differs from what was written, the provider saves what GoDaddy returned and adds a warning that
-shows both; the next plan shows the difference. If the read-back itself fails, the provider saves
+differs from what was written, the provider saves the values it wrote and adds a warning that
+shows both; the next plan reads the group again and shows the difference. It cannot save what
+GoDaddy returned at this point: Terraform rejects a result that differs from the plan, and on
+create marks the resource tainted. If the read-back itself fails, the provider saves
 the values it wrote and adds a warning that the result could not be confirmed; the next refresh
 corrects state.
 
@@ -721,7 +723,7 @@ Specific to `godaddy_dns_record`:
 - SRV: a group with two services at one name is written in one call at the plain name and read
   back from the whole-zone list across two pages, ignoring other types and SRV records at other
   names; no request is ever sent to `/records/SRV` or to a `_service._protocol.` path.
-- A read-back that differs from what was written saves what was returned and adds a warning; a
+- A read-back that differs from what was written saves what was written and adds a warning; a
   read-back that fails saves what was written and adds a warning. Neither leaves the resource
   out of state.
 - Delete with 404 `UNKNOWN_DOMAIN` succeeds with a warning.
@@ -797,7 +799,7 @@ Run only when `TF_ACC=1`, a token, and `GODADDY_ACC_DOMAIN` are set. There is no
 2. Characterization tests for the old resource. Done 2026-11-26.
 3. SDK v2 bump, mux, framework provider skeleton, shared limiter, lint.
 4. API client additions and retry.
-5. `godaddy_dns_record`.
+5. `godaddy_dns_record`. Done 2026-11-28, with lint from step 3.
 6. `godaddy_domain_nameservers`.
 7. Deprecation, documentation, migration guide, OpenTofu matrix, release steps.
 
@@ -827,6 +829,13 @@ Each step leaves the provider releasable. Steps 5 and 6 are independent of each 
 - A rate limiter that allows short bursts within GoDaddy's 60 requests per minute, to shorten
   plans. Deferred because a burst changes request timing for the old resource, which does not
   retry on HTTP 429.
+- Probe `PATCH /v1/domains/{domain}/records`, which adds records instead of replacing a group, as
+  the write for create. Create reads the group and then replaces it, so records of the same type
+  at the same name that are added between those two requests are overwritten (see "Operations").
+  A write that only adds would close that window. To find out first: what it does when a record it
+  sends already exists, whether it refuses a CNAME that conflicts with other records, whether a
+  refused request can leave some of its records written, and which token scope it needs. Using it
+  would change the rule that this resource writes only to the group endpoint.
 - A data source for reading existing records, and a generator for import blocks.
 - Domains v3.
 

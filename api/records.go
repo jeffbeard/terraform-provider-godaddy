@@ -52,10 +52,22 @@ func (c *Client) GetRecordGroup(ctx context.Context, customerID, domain, recordT
 		return c.getSRVGroup(ctx, customerID, domain, name)
 	}
 	var records []Record
-	if err := c.do(ctx, customerID, "GET", groupPath(domain, recordType, name), nil, &records); err != nil {
+	path := groupPath(domain, recordType, name)
+	if err := c.do(ctx, customerID, "GET", path, nil, &records); err != nil {
 		return nil, err
 	}
+	if records == nil {
+		return nil, errNotAList(path)
+	}
 	return records, nil
+}
+
+// errNotAList is returned when a list read answers 200 without a JSON array.
+// GoDaddy answers "[]" when there are no records. An empty body or "null"
+// is something else, such as a proxy in the way, and must not be read as
+// "no records": callers act on that by dropping or creating a group.
+func errNotAList(path string) error {
+	return fmt.Errorf("GoDaddy answered GET %s without a list of records; an empty list is expected when there are none", path)
 }
 
 // getSRVGroup pages through the whole zone. GoDaddy's offset is a page
@@ -67,6 +79,9 @@ func (c *Client) getSRVGroup(ctx context.Context, customerID, domain, name strin
 		var records []Record
 		if err := c.do(ctx, customerID, "GET", path, nil, &records); err != nil {
 			return nil, err
+		}
+		if records == nil {
+			return nil, errNotAList(path)
 		}
 		if len(records) == 0 {
 			return group, nil

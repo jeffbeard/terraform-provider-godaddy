@@ -34,12 +34,16 @@ const (
 
 type godaddyProvider struct {
 	version string
+
+	// newClient builds the API client. It is api.NewClient unless a test
+	// has replaced it.
+	newClient func(baseURL string, creds api.Credentials) (*api.Client, error)
 }
 
 // New returns a constructor for the framework provider.
 func New(version string) func() provider.Provider {
 	return func() provider.Provider {
-		return &godaddyProvider{version: version}
+		return &godaddyProvider{version: version, newClient: api.NewClient}
 	}
 }
 
@@ -120,7 +124,7 @@ func resolve(m providerModel, getenv func(string) string) Settings {
 // The SDKv2 provider is configured by the same call from Terraform and
 // already reports that error; reporting it here too would show it twice.
 // In that case no client is stored, and a resource that needs one must say
-// so (see ClientFrom).
+// so (see dnsRecordResource.ready).
 func (p *godaddyProvider) Configure(ctx context.Context, req provider.ConfigureRequest, resp *provider.ConfigureResponse) {
 	var m providerModel
 	resp.Diagnostics.Append(req.Config.Get(ctx, &m)...)
@@ -129,16 +133,23 @@ func (p *godaddyProvider) Configure(ctx context.Context, req provider.ConfigureR
 	}
 
 	settings := resolve(m, os.Getenv)
-	client, err := api.NewClient(settings.BaseURL, settings.Credentials)
+	client, err := p.newClient(settings.BaseURL, settings.Credentials)
 	if err != nil {
 		return
 	}
-	resp.ResourceData = client
-	resp.DataSourceData = client
+	data := &providerData{
+		client:      client,
+		baseURL:     settings.BaseURL,
+		nameservers: &nameserverCache{},
+	}
+	resp.ResourceData = data
+	resp.DataSourceData = data
 }
 
 func (p *godaddyProvider) Resources(_ context.Context) []func() resource.Resource {
-	return nil
+	return []func() resource.Resource{
+		NewDNSRecordResource,
+	}
 }
 
 func (p *godaddyProvider) DataSources(_ context.Context) []func() datasource.DataSource {

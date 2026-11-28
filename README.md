@@ -115,7 +115,65 @@ provider "godaddy" {
 }
 ```
 
+## DNS Record Resource
+
+A `godaddy_dns_record` manages every record of one type at one name: all MX records at `@`, or the
+A records at `www`. Use it for new configurations.
+
+```terraform
+resource "godaddy_dns_record" "www" {
+  domain = "example.org"
+  type   = "A"
+  name   = "www"
+  ttl    = 600
+
+  record {
+    data = "192.0.2.10"
+  }
+}
+
+resource "godaddy_dns_record" "mx" {
+  domain = "example.org"
+  type   = "MX"
+  name   = "@"
+
+  record {
+    data     = "mx1.example.net"
+    priority = 10
+  }
+}
+```
+
+Supported types are A, AAAA, CAA, CNAME, MX, SRV and TXT. The full reference, including import IDs
+and the fields each type needs, is in [docs/resources/dns_record.md](docs/resources/dns_record.md).
+
+### Why it is safer than `godaddy_domain_record`
+
+It calls a narrower GoDaddy endpoint.
+
+| | `godaddy_domain_record` | `godaddy_dns_record` |
+|---|---|---|
+| Write on apply | `PUT /v1/domains/{domain}/records/{type}`, once for each of A, AAAA, CNAME, MX, SRV and TXT | one `PUT /v1/domains/{domain}/records/{type}/{name}` |
+| What the write replaces | for each type the configuration has a record of, every record of that type at every name; a type it has none of is sent an empty list, which GoDaddy ignored when measured | the records of that type at that name |
+| Before create | nothing is read | the group is read; if it has records, create fails and prints the import command |
+| Destroy | every CNAME in the zone is replaced by two defaults (GoDaddy's own `_domainconnect` record was seen to survive) | one `DELETE` on the same path |
+
+With `godaddy_domain_record`, a configuration that declares one A record deletes every other A
+record in the zone, and the plan does not show it. `godaddy_dns_record` has no code that writes
+outside its own type and name, and its tests fail on any request that does.
+
+If records of that type already exist at that name, import them instead of creating them:
+
+```bash
+terraform import godaddy_dns_record.mx example.org/MX/@
+tofu import godaddy_dns_record.mx example.org/MX/@
+```
+
 ## Domain Record Resource
+
+> For new configurations use [`godaddy_dns_record`](#dns-record-resource). `godaddy_domain_record`
+> replaces every record of each type it configures, across the whole zone, on every apply.
+
 A `godaddy_domain_record` resource requires a `domain`. If the domain is not registered under the account that owns the credential, an optional `customer` number can be specified.
 Additionally, one or more `record` instances are required. For each `record`, the `name`, `type`, and `data` attributes are required. `MX` records can optionally specify `priority` or will default to `0`. Address and NameServer records can be
 defined using shorthand-notation as `addresses = [""]` or `nameservers = [""]`, respectively unless you need to override the default time-to-live (3600). The available record

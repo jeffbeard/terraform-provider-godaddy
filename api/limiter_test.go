@@ -14,8 +14,8 @@ func get(t *testing.T, c *Client, url string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	io.Copy(io.Discard, resp.Body)
-	resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	_ = resp.Body.Close()
 }
 
 // Two clients built for the same base URL and credential share one throttle,
