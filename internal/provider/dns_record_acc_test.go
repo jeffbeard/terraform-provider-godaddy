@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"reflect"
@@ -76,7 +77,24 @@ func TestAccDNSRecord_live(t *testing.T) {
 		return txt + "\n" + srv
 	}
 
+	// A step that fails can leave the groups behind, so delete them at the
+	// end whatever happened. A run that is killed never gets here; the
+	// leftover check below is what makes that visible on the next run.
+	t.Cleanup(func() {
+		for _, recordType := range []string{"TXT", "SRV"} {
+			err := client.DeleteRecordGroup(context.Background(), "", domain, recordType, name)
+			if err != nil && !api.IsRecordNotFound(err) {
+				t.Errorf("cleaning up the %s test group at %s: %s", recordType, name, err)
+			}
+		}
+	})
+
 	before := zoneExcept(t, client, domain, name)
+	for _, line := range before {
+		if fields := strings.Fields(line); len(fields) > 1 && strings.HasPrefix(fields[1], accPrefix) {
+			t.Logf("left over from an earlier run, delete it by hand: %s", line)
+		}
+	}
 
 	resource.Test(t, resource.TestCase{
 		ProtoV5ProviderFactories: map[string]func() (tfprotov5.ProviderServer, error){
