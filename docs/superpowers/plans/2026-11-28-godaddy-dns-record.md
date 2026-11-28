@@ -2678,9 +2678,9 @@ Expected: `Terraform v1.16.0` or later. The tests in this task start it. If it i
 - [ ] **Step 2: Add the test dependency**
 
 Run: `go get github.com/hashicorp/terraform-plugin-testing@v1.16.0`
-Expected: `go: added github.com/hashicorp/terraform-plugin-testing v1.16.0` (it also upgrades `terraform-svchost` and `oklog/run`, which are indirect).
+Expected: `go: added github.com/hashicorp/terraform-plugin-testing v1.16.0` (it also upgrades `agext/levenshtein`, `terraform-svchost` and `oklog/run`, which are indirect).
 
-Do not run `go mod tidy` yet. Nothing imports the module until Step 3, and tidy would remove it.
+Do not run `go mod tidy` yet. Nothing imports the module until Step 3, and tidy would remove it. Step 5 runs it, once the test files import the module.
 
 - [ ] **Step 3: Write the failing tests**
 
@@ -3428,7 +3428,9 @@ resource "godaddy_dns_record" "new" {
 
 - [ ] **Step 5: Run them to see them fail**
 
-Run: `go test ./internal/provider -run 'TestDNSRecord_|TestCustomerAdded' -count=1; go test . -run 'TestMux(ServesBothProviders|BothHalves)' -count=1`
+First run `go mod tidy`. The `go get` in Step 2 records the testing module but not the modules it needs in turn, and without them the test packages do not load (`missing go.sum entry`). The test files now import the module, so tidy keeps it.
+
+Run: `go mod tidy && go test ./internal/provider -run 'TestDNSRecord_|TestCustomerAdded' -count=1; go test . -run 'TestMux(ServesBothProviders|BothHalves)' -count=1`
 Expected: the first is a build failure containing `unknown field newClient in struct literal of type godaddyProvider`. The second fails: `TestMuxServesBothProviders` with `godaddy_dns_record is not served; the framework half is missing`, and `TestMuxBothHalvesUseTheSameCredentialsAndBaseURL` because no provider serves `godaddy_dns_record` yet.
 
 - [ ] **Step 6: Write the resource**
