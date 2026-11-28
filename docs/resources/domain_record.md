@@ -7,6 +7,11 @@ description: |-
 
 # godaddy_domain_record (Resource)
 
+~> For new configurations use [`godaddy_dns_record`](dns_record.md). This resource replaces every
+record of each type it configures, across the whole zone, on every apply: a record that is missing
+from the configuration is deleted, and the plan does not show it. The two are compared on the
+[`godaddy_dns_record`](dns_record.md#how-it-differs-from-godaddy_domain_record) page.
+
 ## Schema
 
 ### Required
