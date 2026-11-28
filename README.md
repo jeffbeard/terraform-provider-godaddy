@@ -86,6 +86,7 @@ Generate one from the GoDaddy developer portal with the following scopes:
 
 * `domains.dns:update`
 * `domains.domain:read` (GoDaddy requires this even for write operations)
+* `domains.nameserver:update`, only if you use `godaddy_domain_nameservers`
 
 The token can be supplied via the `token` provider attribute or the `GODADDY_API_TOKEN` environment variable.
 
@@ -167,6 +168,29 @@ If records of that type already exist at that name, import them instead of creat
 ```bash
 terraform import godaddy_dns_record.mx example.org/MX/@
 tofu import godaddy_dns_record.mx example.org/MX/@
+```
+
+## Domain Nameservers Resource
+
+A `godaddy_domain_nameservers` sets the nameservers a domain is delegated to, for a domain whose
+DNS is hosted somewhere other than GoDaddy.
+
+```terraform
+resource "godaddy_domain_nameservers" "example" {
+  domain      = "example.org"
+  nameservers = ["ns-1.awsdns-01.org", "ns-2.awsdns-02.co.uk"]
+}
+```
+
+It does not copy DNS records: the new nameservers must already serve the zone. Destroying the
+resource sends nothing to GoDaddy and leaves the nameservers as they are; the ones found at create
+time are kept in `previous_nameservers`. The token needs the `domains.nameserver:update` scope.
+The full reference is in
+[docs/resources/domain_nameservers.md](docs/resources/domain_nameservers.md).
+
+```bash
+terraform import godaddy_domain_nameservers.example example.org
+tofu import godaddy_domain_nameservers.example example.org
 ```
 
 ## Domain Record Resource

@@ -493,6 +493,13 @@ resource "godaddy_domain_nameservers" "example" {
   present, `customer` to state, then reads. The resource's `id` is always the bare domain,
   whichever form was imported. `previous_nameservers` is empty after import.
 
+As built, three details differ from the list above. Create and update send no `SetNameservers`
+and do not wait when the nameservers read first already equal the requested set: what GoDaddy
+answers to a change that changes nothing is not known, and there is nothing to wait for. A
+`SetNameservers` that fails returns an error that names the nameservers read before it, because
+the change may have been applied although it reported failure. Delete does not check the base URL
+or the client, since it sends nothing and refusing would only stop the resource leaving state.
+
 Waiting: after `SetNameservers` the provider polls `GetNameservers` every 10 seconds, through the
 shared limiter, until the returned set equals the requested set, for up to two minutes (at most 12
 polls). It stops at once if Terraform cancels the operation.
@@ -757,8 +764,8 @@ Run only when `TF_ACC=1`, a token, and `GODADDY_ACC_DOMAIN` are set. There is no
 - Record tests use a random `_tfacc-` name prefix. The test harness snapshots the zone before and
   after and fails if any record outside the prefix changed.
 - A sweeper deletes leftover `_tfacc-` groups on the configured domain.
-- The nameserver test runs only when `GODADDY_ACC_NAMESERVERS=1` is also set. It restores the
-  original nameservers at the end.
+- The nameserver test runs only when `GODADDY_ACC_NAMESERVERS` is also set, to the nameservers to
+  move the domain to, separated by commas. It restores the original nameservers at the end.
 - The old resource is never exercised against a live domain.
 
 ### Matrix and CI
@@ -800,7 +807,7 @@ Run only when `TF_ACC=1`, a token, and `GODADDY_ACC_DOMAIN` are set. There is no
 3. SDK v2 bump, mux, framework provider skeleton, shared limiter, lint.
 4. API client additions and retry.
 5. `godaddy_dns_record`. Done 2026-11-28, with lint from step 3.
-6. `godaddy_domain_nameservers`.
+6. `godaddy_domain_nameservers`. Done 2026-11-28.
 7. Deprecation, documentation, migration guide, OpenTofu matrix, release steps.
 
 Each step leaves the provider releasable. Steps 5 and 6 are independent of each other.
