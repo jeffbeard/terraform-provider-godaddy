@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/n3integration/terraform-provider-godaddy/api"
 )
 
@@ -38,7 +39,24 @@ func baseURLProblem(raw string) string {
 	if ip := net.ParseIP(host); host == "localhost" || (ip != nil && ip.IsLoopback()) {
 		return ""
 	}
-	return fmt.Sprintf("baseurl is %q, which is not HTTPS. godaddy_dns_record will not send the API token over an unencrypted connection. Use an https:// URL, or remove baseurl to use GoDaddy's production API.", raw)
+	return fmt.Sprintf("baseurl is %q, which is not HTTPS. This resource will not send the API token over an unencrypted connection. Use an https:// URL, or remove baseurl to use GoDaddy's production API.", raw)
+}
+
+// ready reports whether a resource may send requests. It is the first thing
+// every operation that sends one checks. resourceType is the name used in
+// the error, such as godaddy_dns_record. d is nil when the provider could
+// not be configured.
+func (d *providerData) ready(resourceType string, diags *diag.Diagnostics) bool {
+	if d == nil || d.client == nil {
+		diags.AddError("The GoDaddy provider is not configured",
+			resourceType+" has no API client. Check the provider's token and baseurl.")
+		return false
+	}
+	if detail := baseURLProblem(d.baseURL); detail != "" {
+		diags.AddError("Refusing to use this baseurl", detail)
+		return false
+	}
+	return true
 }
 
 // keyedMutex is a set of locks, one per key, created on first use.
@@ -68,6 +86,10 @@ func (k *keyedMutex) lock(key string) (unlock func()) {
 // this process. It does not protect against another Terraform run or a
 // change made in GoDaddy's console.
 var groupLocks keyedMutex
+
+// nameserverLocks serialises changes to one domain's nameservers within this
+// process, with the same limit as groupLocks.
+var nameserverLocks keyedMutex
 
 // goDaddyNameserverSuffix ends the name of every nameserver GoDaddy runs.
 const goDaddyNameserverSuffix = ".domaincontrol.com"

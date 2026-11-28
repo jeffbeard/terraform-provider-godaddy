@@ -171,19 +171,8 @@ func (r *dnsRecordResource) Configure(_ context.Context, req resource.ConfigureR
 	r.data = data
 }
 
-// ready reports whether the resource may send requests. It is the first
-// thing every operation checks, before any request.
 func (r *dnsRecordResource) ready(diags *diag.Diagnostics) bool {
-	if r.data == nil || r.data.client == nil {
-		diags.AddError("The GoDaddy provider is not configured",
-			"godaddy_dns_record has no API client. Check the provider's token and baseurl.")
-		return false
-	}
-	if detail := baseURLProblem(r.data.baseURL); detail != "" {
-		diags.AddError("Refusing to use this baseurl", detail)
-		return false
-	}
-	return true
+	return r.data.ready("godaddy_dns_record", diags)
 }
 
 // toGroup converts Terraform's values to a group. A value that is not known

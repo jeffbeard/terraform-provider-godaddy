@@ -124,7 +124,7 @@ func resolve(m providerModel, getenv func(string) string) Settings {
 // The SDKv2 provider is configured by the same call from Terraform and
 // already reports that error; reporting it here too would show it twice.
 // In that case no client is stored, and a resource that needs one must say
-// so (see dnsRecordResource.ready).
+// so (see providerData.ready).
 func (p *godaddyProvider) Configure(ctx context.Context, req provider.ConfigureRequest, resp *provider.ConfigureResponse) {
 	var m providerModel
 	resp.Diagnostics.Append(req.Config.Get(ctx, &m)...)
@@ -149,6 +149,7 @@ func (p *godaddyProvider) Configure(ctx context.Context, req provider.ConfigureR
 func (p *godaddyProvider) Resources(_ context.Context) []func() resource.Resource {
 	return []func() resource.Resource{
 		NewDNSRecordResource,
+		NewDomainNameserversResource,
 	}
 }
 

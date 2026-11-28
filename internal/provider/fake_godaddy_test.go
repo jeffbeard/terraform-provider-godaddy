@@ -39,14 +39,22 @@ type fakeGoDaddy struct {
 	mu          sync.Mutex
 	zone        map[string][]api.Record // "TYPE/name" to records
 	nameservers []string
-	owned       map[string]bool // "TYPE/name" the test's resources may touch
-	bystanders  map[string][]api.Record
-	replies     map[string][]fakeReply // "METHOD path" to queued replies
-	pageSize    int                    // overrides the limit parameter when above zero
-	requests    []string               // "METHOD path?query"
-	bodies      []string               // parallel to requests
-	shopperIDs  []string               // parallel to requests
-	violations  []string
+	// A nameserver change is accepted at once and shown by reads later
+	// (probe P6). pending holds an accepted change; it replaces nameservers
+	// after staleReads more reads of the domain. lag is the staleReads a new
+	// change starts with.
+	pending         []string
+	staleReads      int
+	lag             int
+	ownsNameservers bool            // the test's resource may change the nameservers
+	owned           map[string]bool // "TYPE/name" the test's resources may touch
+	bystanders      map[string][]api.Record
+	replies         map[string][]fakeReply // "METHOD path" to queued replies
+	pageSize        int                    // overrides the limit parameter when above zero
+	requests        []string               // "METHOD path?query"
+	bodies          []string               // parallel to requests
+	shopperIDs      []string               // parallel to requests
+	violations      []string
 
 	// before is called for every request before it is handled, outside the
 	// lock. A test uses it to hold a request while something else happens.
@@ -226,8 +234,39 @@ func (f *fakeGoDaddy) handle(r *http.Request, body []byte, apply bool) (int, str
 	switch {
 	// GET /v1/domains/{domain}
 	case len(parts) == 1 && r.Method == http.MethodGet:
+		if f.pending != nil {
+			if f.staleReads == 0 {
+				f.nameservers, f.pending = f.pending, nil
+			} else {
+				f.staleReads--
+			}
+		}
 		answer, _ := json.Marshal(map[string]interface{}{"domain": fakeDomain, "nameServers": f.nameservers})
 		return http.StatusOK, string(answer)
+
+	// PATCH /v1/domains/{domain}
+	case len(parts) == 1 && r.Method == http.MethodPatch:
+		if !f.ownsNameservers {
+			f.violations = append(f.violations, r.Method+" "+r.URL.Path)
+		}
+		var change struct {
+			NameServers []string `json:"nameServers"`
+		}
+		if err := json.Unmarshal(body, &change); err != nil {
+			return http.StatusUnprocessableEntity, problemJSON("INVALID_BODY", "Request body doesn't fulfill schema")
+		}
+		if len(change.NameServers) < 2 {
+			return http.StatusUnprocessableEntity, problemJSON("MISSING_NAME_SERVER", "At least two NS records must be specified in the request body")
+		}
+		if apply {
+			// GoDaddy does not keep the case or the order it was sent.
+			stored := make([]string, len(change.NameServers))
+			for i, ns := range change.NameServers {
+				stored[len(stored)-1-i] = strings.ToUpper(ns)
+			}
+			f.pending, f.staleReads = stored, f.lag
+		}
+		return http.StatusNoContent, ""
 
 	// GET /v1/domains/{domain}/records?limit=&offset=
 	case len(parts) == 2 && parts[1] == "records" && r.Method == http.MethodGet:
