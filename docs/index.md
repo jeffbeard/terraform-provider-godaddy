@@ -7,16 +7,6 @@ description: |-
 
 # GoDaddy Provider
 
-The GoDaddy Provider supports Terraform's `import` feature to make it easier to deal with existing records that are supplied by GoDaddy by default.
-
-#### Import Example
-
-To import any pre-existing GoDaddy resource data into your local Terraform state file, Terraform should be invoked using the `import` command with the fully-qualified resource name and domain name as command arguments. For example:
-
-```bash
-terraform import godaddy_domain_record.mydomain mydomain.com
-```
-
 ## Resources
 
 - [`godaddy_dns_record`](resources/dns_record.md) manages the records of one type at one name. It
@@ -28,6 +18,19 @@ terraform import godaddy_domain_record.mydomain mydomain.com
 
 The two are compared request by request on the
 [`godaddy_dns_record`](resources/dns_record.md#how-it-differs-from-godaddy_domain_record) page.
+
+## Import
+
+Both resources can import records that already exist, including the ones GoDaddy creates by
+default on a new domain.
+
+```bash
+terraform import godaddy_dns_record.mx example.org/MX/@
+terraform import godaddy_domain_record.zone example.org
+```
+
+The import ID of a `godaddy_dns_record` is `domain/type/name`; its page gives the form for
+resellers. The import ID of a `godaddy_domain_record` is the domain name.
 
 ## Schema
 
