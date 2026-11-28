@@ -24,8 +24,11 @@ type notice struct {
 // createGroup writes a group that must not exist yet.
 //
 // It reads first and refuses if GoDaddy already has records of this type at
-// this name, so nothing is overwritten that the user has not seen. Those
-// records have to be imported.
+// this name: those records have to be imported. The read and the write are
+// separate requests, and GoDaddy has no conditional write. Records of this
+// type at this name that are added between the two, by another Terraform run
+// or in GoDaddy's console, are overwritten. The lock covers this process
+// only.
 func createGroup(ctx context.Context, client *api.Client, want group) ([]notice, error) {
 	unlock := groupLocks.lock(want.lockKey())
 	defer unlock()

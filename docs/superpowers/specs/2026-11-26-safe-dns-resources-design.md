@@ -829,6 +829,13 @@ Each step leaves the provider releasable. Steps 5 and 6 are independent of each 
 - A rate limiter that allows short bursts within GoDaddy's 60 requests per minute, to shorten
   plans. Deferred because a burst changes request timing for the old resource, which does not
   retry on HTTP 429.
+- Probe `PATCH /v1/domains/{domain}/records`, which adds records instead of replacing a group, as
+  the write for create. Create reads the group and then replaces it, so records of the same type
+  at the same name that are added between those two requests are overwritten (see "Operations").
+  A write that only adds would close that window. To find out first: what it does when a record it
+  sends already exists, whether it refuses a CNAME that conflicts with other records, whether a
+  refused request can leave some of its records written, and which token scope it needs. Using it
+  would change the rule that this resource writes only to the group endpoint.
 - A data source for reading existing records, and a generator for import blocks.
 - Domains v3.
 
