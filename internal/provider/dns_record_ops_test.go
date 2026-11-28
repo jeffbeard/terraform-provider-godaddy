@@ -56,7 +56,7 @@ func TestCreateGroup(t *testing.T) {
 		if err == nil {
 			t.Fatal("create succeeded over existing records")
 		}
-		for _, want := range []string{"203.0.113.9", "terraform import ADDRESS 'example.org/A/www'", "_domainconnect"} {
+		for _, want := range []string{"203.0.113.9", "terraform import ADDRESS 'example.org/A/www'", "tofu import ADDRESS 'example.org/A/www'", "_domainconnect"} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("error does not contain %q:\n%s", want, err)
 			}
@@ -91,15 +91,29 @@ func TestCreateGroup(t *testing.T) {
 		f.check(t)
 	})
 
-	t.Run("a write that fails and did not take effect is an error", func(t *testing.T) {
+	t.Run("a write GoDaddy refuses is an error that does not suggest anything was written", func(t *testing.T) {
 		f := newFakeGoDaddy(t, "A/www")
-		f.reply("PUT "+wwwPath, fakeReply{status: http.StatusConflict, body: problemJSON("CONFLICT", "not eligible")})
+		f.reply("PUT "+wwwPath, fakeReply{status: http.StatusUnprocessableEntity, body: problemJSON("DUPLICATE_RECORD", "conflicts with another record")})
 		_, err := createGroup(ctx, f.client(t), wwwGroup("192.0.2.1"))
-		if err == nil || !strings.Contains(err.Error(), "may have been written") || !strings.Contains(err.Error(), "CONFLICT") {
+		if err == nil || !strings.Contains(err.Error(), "DUPLICATE_RECORD") {
 			t.Fatalf("err = %v", err)
+		}
+		if strings.Contains(err.Error(), "may have been written") {
+			t.Errorf("a refusal was reported as a possible write: %v", err)
 		}
 		if got := f.get("A", "www"); len(got) != 0 {
 			t.Errorf("group exists: %+v", got)
+		}
+		f.check(t)
+	})
+
+	t.Run("a write that fails without a refusal says the group may have been written", func(t *testing.T) {
+		f := newFakeGoDaddy(t, "A/www")
+		// 408 is not retried by the client and is not a refusal.
+		f.reply("PUT "+wwwPath, fakeReply{status: http.StatusRequestTimeout})
+		_, err := createGroup(ctx, f.client(t), wwwGroup("192.0.2.1"))
+		if err == nil || !strings.Contains(err.Error(), "may have been written") || !strings.Contains(err.Error(), "example.org/A/www") {
+			t.Fatalf("err = %v", err)
 		}
 		f.check(t)
 	})
@@ -380,4 +394,21 @@ func TestCreateAndDeleteOfOneGroupDoNotInterleave(t *testing.T) {
 		t.Errorf("requests = %v, want %v", got, want)
 	}
 	f.check(t)
+}
+
+func TestRefused(t *testing.T) {
+	status := func(code int) error { return &api.APIError{Status: code} }
+	for _, code := range []int{400, 401, 403, 404, 409, 422} {
+		if !refused(status(code)) {
+			t.Errorf("%d was not treated as a refusal", code)
+		}
+	}
+	for _, code := range []int{408, 429, 500, 502, 503} {
+		if refused(status(code)) {
+			t.Errorf("%d was treated as a refusal; the write may have happened", code)
+		}
+	}
+	if refused(context.DeadlineExceeded) {
+		t.Error("a transport failure was treated as a refusal")
+	}
 }

@@ -43,11 +43,12 @@ func createGroup(ctx context.Context, client *api.Client, want group) ([]notice,
 godaddy_dns_record does not overwrite records it did not create. To manage these records, import them:
 
   terraform import ADDRESS '%s'
+  tofu import ADDRESS '%s'        (OpenTofu)
 
 where ADDRESS is the address of this resource, such as godaddy_dns_record.example. Then plan, and change the configuration until the plan shows what you intend.
 
 A new GoDaddy domain comes with default records: an A record at "@", and CNAME records at "www" and "_domainconnect". They must be imported in the same way before they can be managed`,
-			want.Type, want.Name, want.Domain, describe(found), want.importID())
+			want.Type, want.Name, want.Domain, describe(found), want.importID(), want.importID())
 	}
 
 	if writeErr := client.ReplaceRecordGroup(ctx, want.Customer, want.Domain, want.Type, want.Name, toAPI(want)); writeErr != nil {
@@ -58,6 +59,9 @@ A new GoDaddy domain comes with default records: an A record at "@", and CNAME r
 		// would refuse to create them.
 		if after, readErr := client.GetRecordGroup(ctx, want.Customer, want.Domain, want.Type, want.Name); readErr == nil && matches(want, after) {
 			return nil, nil
+		}
+		if refused(writeErr) {
+			return nil, explain(want, writeErr)
 		}
 		return nil, fmt.Errorf("%w. The group may have been written. If %s records now exist at %q, import them with ID %s", explain(want, writeErr), want.Type, want.Name, want.importID())
 	}
@@ -152,6 +156,19 @@ func readBack(ctx context.Context, client *api.Client, want group) []notice {
 func matches(want group, returned []api.Record) bool {
 	got, ttls := fromAPI(want.Type, returned)
 	return len(ttls) == 1 && ttls[0] == want.TTL && sameRecords(got, want.Records)
+}
+
+// refused reports whether err is GoDaddy turning a request down, so that
+// nothing was written. That is a 4xx answer, apart from 408 and 429, which
+// say the request was not dealt with rather than that it was rejected. A
+// transport failure or a 5xx is not a refusal: the write may have happened.
+func refused(err error) bool {
+	var apiErr *api.APIError
+	if !errors.As(err, &apiErr) {
+		return false
+	}
+	return apiErr.Status >= 400 && apiErr.Status < 500 &&
+		apiErr.Status != http.StatusRequestTimeout && apiErr.Status != http.StatusTooManyRequests
 }
 
 // explain adds what the user needs to know to an error from GoDaddy.
