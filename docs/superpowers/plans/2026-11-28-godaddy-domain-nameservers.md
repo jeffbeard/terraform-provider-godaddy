@@ -43,6 +43,9 @@
 - No warning in the plan when `customer` is added to an existing resource. That replaces it, which sends nothing on destroy and records `previous_nameservers` again on create. The documentation says so.
 - No check that the new nameservers serve the zone. The documentation warns instead.
 - No configurable timeout. Two minutes is fixed, as in the spec.
+- No change to the provider's `token` description, which names only the record scopes. The mux requires the framework half and the frozen SDKv2 half to declare identical provider schemas, descriptions included (`TestMuxServesBothProviders` fails otherwise). `docs/index.md` is corrected by hand instead.
+
+**Added after review.** Create and update warn when none of the new nameservers is GoDaddy's (spec, "Resource: `godaddy_dns_record`", "Read": "gives the matching warning"). A 404 on the domain says GoDaddy does not know the domain, not that it holds no zone file.
 
 ## File structure
 
@@ -51,7 +54,7 @@
 | `internal/provider/safety.go` | modify | `providerData.ready`, shared by both resources; `nameserverLocks` |
 | `internal/provider/dns_record_resource.go` | modify | `ready` now calls `providerData.ready` |
 | `internal/provider/fake_godaddy_test.go` | modify | the fake accepts `PATCH /v1/domains/{domain}` and shows the change late |
-| `internal/provider/nameservers_ops.go` | create | read, change and wait; the destroy warning |
+| `internal/provider/nameservers_ops.go` | create | read, change and wait; the destroy warning; the warning for nameservers that are not GoDaddy's |
 | `internal/provider/nameservers_ops_test.go` | create | tests of the above against the fake |
 | `internal/provider/domain_nameservers_resource.go` | create | schema, validation, create, read, update, delete, import |
 | `internal/provider/domain_nameservers_resource_test.go` | create | tests through Terraform against the fake |
@@ -376,21 +379,28 @@ func TestChangeNameservers(t *testing.T) {
 	})
 
 	t.Run("a refused change is an error and nothing is polled", func(t *testing.T) {
-		f := nameserverFake(t)
-		f.reply("PATCH "+domainPath, fakeReply{status: http.StatusConflict, body: problemJSON("INELIGIBLE_DOMAIN", "The domain is not eligible")})
-		_, _, err := changeNameservers(ctx, f.client(t), "", fakeDomain, awsNS)
-		if err == nil || !strings.Contains(err.Error(), "not eligible") || !strings.Contains(err.Error(), "ns01.domaincontrol.com, ns02.domaincontrol.com") {
-			t.Errorf("err = %v, want GoDaddy's message and the nameservers found before", err)
+		refusals := map[string]fakeReply{
+			"not eligible":      {status: http.StatusConflict, body: problemJSON("INELIGIBLE_DOMAIN", "The domain is not eligible")},
+			"At least two NS":   {status: http.StatusUnprocessableEntity, body: problemJSON("MISSING_NAME_SERVER", "At least two NS records must be specified in the request body")},
+			"doesn't fulfill s": {status: http.StatusUnprocessableEntity, body: problemJSON("INVALID_BODY", "Request body doesn't fulfill schema")},
 		}
-		if reads := f.count("GET " + domainPath); reads != 1 {
-			t.Errorf("%d reads, want 1", reads)
+		for message, reply := range refusals {
+			f := nameserverFake(t)
+			f.reply("PATCH "+domainPath, reply)
+			_, _, err := changeNameservers(ctx, f.client(t), "", fakeDomain, awsNS)
+			if err == nil || !strings.Contains(err.Error(), message) || !strings.Contains(err.Error(), "ns01.domaincontrol.com, ns02.domaincontrol.com") {
+				t.Errorf("err = %v, want GoDaddy's message %q and the nameservers found before", err, message)
+			}
+			if reads := f.count("GET " + domainPath); reads != 1 {
+				t.Errorf("%s: %d reads, want 1", message, reads)
+			}
 		}
 	})
 
 	t.Run("a failed first read sends no change", func(t *testing.T) {
 		f := nameserverFake(t)
 		_, _, err := changeNameservers(ctx, f.client(t), "", "unknown.example", awsNS)
-		if err == nil || !strings.Contains(err.Error(), "holds no DNS zone") {
+		if err == nil || !strings.Contains(err.Error(), "does not know the domain unknown.example") {
 			t.Errorf("err = %v", err)
 		}
 		if got := f.count("PATCH /v1/domains/unknown.example"); got != 0 {
@@ -464,6 +474,16 @@ func TestLeftInPlaceNamesTheNameservers(t *testing.T) {
 		t.Errorf("detail = %q", n.Detail)
 	}
 }
+
+func TestNotServedByGoDaddy(t *testing.T) {
+	if got := notServedByGoDaddy(fakeDomain, []string{"ns1.example.net", "NS02.DOMAINCONTROL.COM."}); got != nil {
+		t.Errorf("one GoDaddy nameserver is enough, got %v", got)
+	}
+	got := notServedByGoDaddy(fakeDomain, awsNS)
+	if len(got) != 1 || !strings.Contains(got[0].Detail, "not being served") || !strings.Contains(got[0].Detail, awsNS[0]) {
+		t.Errorf("got %v, want one warning that names the nameservers", got)
+	}
+}
 ```
 
 What to notice in it:
@@ -486,7 +506,9 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -518,11 +540,38 @@ func sameNameservers(a, b []string) bool {
 	return slices.Equal(canonicalNameservers(a), canonicalNameservers(b))
 }
 
+// explainDomain adds what a caller needs to know to an error from a request
+// about the domain itself. It does not use explain's text for a 404: that is
+// about a missing zone file, and a domain whose DNS is hosted elsewhere is
+// the usual case here.
+func explainDomain(domain string, err error) error {
+	var apiErr *api.APIError
+	if errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound {
+		return fmt.Errorf("GoDaddy does not know the domain %s in this account (%w)", domain, err)
+	}
+	return explain(group{Domain: domain}, err)
+}
+
+// notServedByGoDaddy is the warning create and update give when none of the
+// new nameservers is GoDaddy's: from then on no resolver asks GoDaddy.
+func notServedByGoDaddy(domain string, nameservers []string) []notice {
+	for _, ns := range nameservers {
+		if strings.HasSuffix(canonicalHost(ns), goDaddyNameserverSuffix) {
+			return nil
+		}
+	}
+	return []notice{{
+		"These nameservers are not GoDaddy's",
+		fmt.Sprintf("The nameservers of %s are now %s. None of them is GoDaddy's, so the DNS records held at GoDaddy for this domain are not being served. The new DNS host must already serve the zone.",
+			domain, strings.Join(nameservers, ", ")),
+	}}
+}
+
 // readNameservers returns a domain's nameservers in canonical form.
 func readNameservers(ctx context.Context, client *api.Client, customer, domain string) ([]string, error) {
 	found, err := client.GetNameservers(ctx, customer, domain)
 	if err != nil {
-		return nil, explain(group{Domain: domain}, err)
+		return nil, explainDomain(domain, err)
 	}
 	if len(found) == 0 {
 		// Every domain has nameservers. Reporting none would make the next
@@ -555,7 +604,7 @@ func changeNameservers(ctx context.Context, client *api.Client, customer, domain
 	if err := client.SetNameservers(ctx, customer, domain, want); err != nil {
 		// The change may have been applied all the same, for example when
 		// the answer is lost, so say what was there before.
-		return nil, nil, fmt.Errorf("%w. Before this attempt the nameservers of %s were %s", explain(group{Domain: domain}, err), domain, strings.Join(previous, ", "))
+		return nil, nil, fmt.Errorf("%w. Before this attempt the nameservers of %s were %s", explainDomain(domain, err), domain, strings.Join(previous, ", "))
 	}
 	return previous, waitForNameservers(ctx, client, customer, domain, want, previous), nil
 }
@@ -600,7 +649,7 @@ func leftInPlace(domain string, nameservers []string) notice {
 }
 ```
 
-`explain`, `group`, `notice` and `canonicalHost` already exist in this package (`dns_record_ops.go`, `normalize.go`). `explain` turns a 404 `UNKNOWN_DOMAIN` into "GoDaddy holds no DNS zone for ..." and adds a hint to a 403.
+`explain`, `group`, `notice` and `canonicalHost` already exist in this package (`dns_record_ops.go`, `normalize.go`). `explain` adds a hint to a 403. Its text for a 404 is about a missing zone file, which is wrong here, so `explainDomain` handles a 404 itself. `goDaddyNameserverSuffix` is in `safety.go`.
 
 - [ ] **Step 4: Run the tests**
 
@@ -774,8 +823,9 @@ func TestDomainNameservers_customer(t *testing.T) {
 				Config: config(f.URL, nsConfig("", awsNS...)),
 			},
 			{
-				PreConfig:        func() { shopperFrom = len(f.log()) },
-				Config:           config(f.URL, nsConfig("  customer    = \"1234\"\n", awsNS...)),
+				PreConfig: func() { shopperFrom = len(f.log()) },
+				// Other nameservers, so that the create sends a change.
+				Config:           config(f.URL, nsConfig("  customer    = \"1234\"\n", "ns1.example.net", "ns2.example.net")),
 				ConfigPlanChecks: expectAction(nsAddress, plancheck.ResourceActionDestroyBeforeCreate),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr(nsAddress, "customer", "1234"),
@@ -794,15 +844,21 @@ func TestDomainNameservers_customer(t *testing.T) {
 
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	sent := 0
+	changed := false
 	for i := shopperFrom; i < len(f.requests); i++ {
 		// The plan that found the replace still read without the header.
-		if f.shopperIDs[i] == "1234" {
-			sent++
+		if strings.HasPrefix(f.requests[i], http.MethodPatch) {
+			changed = true
+			if f.shopperIDs[i] != "1234" {
+				t.Errorf("the change was sent with shopper ID %q", f.shopperIDs[i])
+			}
 		}
 	}
-	if sent == 0 || f.shopperIDs[len(f.shopperIDs)-1] != "1234" {
-		t.Errorf("shopper headers after customer was set: %v", f.shopperIDs[shopperFrom:])
+	if !changed || f.shopperIDs[len(f.shopperIDs)-1] != "1234" {
+		t.Errorf("after customer was set: %v with shopper IDs %v", f.requests[shopperFrom:], f.shopperIDs[shopperFrom:])
+	}
+	if len(f.violations) != 0 {
+		t.Errorf("requests outside the nameservers: %v", f.violations)
 	}
 }
 
@@ -909,7 +965,7 @@ func TestDomainNameservers_readErrorKeepsTheResource(t *testing.T) {
 					f.reply("GET "+domainPath, fakeReply{status: http.StatusNotFound, body: problemJSON("UNKNOWN_DOMAIN", "no zone")})
 				},
 				Config:      config(f.URL, nsConfig("", awsNS...)),
-				ExpectError: phrase("holds no DNS zone"),
+				ExpectError: phrase("does not know the domain example.org"),
 			},
 			{
 				// Still in state: nothing to create, nothing to change.
@@ -1132,6 +1188,7 @@ func (r *domainNameserversResource) change(ctx context.Context, plan domainNames
 		return nil, false
 	}
 	addNotices(diags, notices)
+	addNotices(diags, notServedByGoDaddy(plan.Domain.ValueString(), want))
 	return previous, true
 }
 
@@ -1483,7 +1540,7 @@ both causes.
 
 | Operation | Requests |
 |---|---|
-| Create | `GET /v1/domains/{domain}`, then `PATCH /v1/domains/{domain}`, then `GET` until the change shows |
+| Create | `GET /v1/domains/{domain}`. If the nameservers differ: `PATCH /v1/domains/{domain}`, then `GET` until the change shows |
 | Read | `GET /v1/domains/{domain}` |
 | Update | the same as create |
 | Destroy | none |
@@ -1502,7 +1559,11 @@ No request goes to a records path.
   the values in `previous_nameservers` and apply.
 - **`previous_nameservers` is for going back by hand.** It holds the nameservers found when the
   resource was created and never changes afterwards. It is empty after an import. Replacing the
-  resource, for example by changing `domain` or `customer`, records it again.
+  resource, for example by changing `domain` or `customer`, records it again. When create finds
+  the domain already on the nameservers in the configuration, it equals `nameservers`.
+- **A warning when the nameservers are not GoDaddy's.** Create and update warn when none of the
+  nameservers ends in `domaincontrol.com`, because the records held at GoDaddy are then no longer
+  served. When you are moving DNS to another host, that is what you asked for.
 - **An apply takes 20 to 30 seconds, and up to two minutes.** GoDaddy accepts a change at once and
   shows it in its own answers 10 to 20 seconds later. The provider reads every 10 seconds until it
   sees the change, at most 12 times. If it does not see it, the apply still succeeds, with a
@@ -1525,8 +1586,15 @@ No request goes to a records path.
 ## Values must be written in canonical form
 
 Write `domain` and each nameserver in lower case with no trailing dot. A value in another form is
-rejected at plan time, and the message gives the form to use. GoDaddy returns nameservers in
-either case and in any order; the provider compares them without regard to either.
+rejected at plan time, or at apply time when the value is not known until then, and the message
+gives the form to use. GoDaddy returns nameservers in either case and in any order; the provider
+compares them without regard to either.
+
+Some DNS hosts return their nameservers with a trailing dot. Remove it in the configuration:
+
+```terraform
+nameservers = [for ns in google_dns_managed_zone.example.name_servers : lower(trimsuffix(ns, "."))]
+```
 
 ## Import
 
@@ -1603,6 +1671,14 @@ In `docs/index.md`, in the "Resources" list, add this item directly before the i
   delegated to, with `PATCH /v1/domains/{domain}`. It does not touch records, and destroying it
   sends nothing. It needs the `domains.nameserver:update` scope.
 ```
+
+In the description of the `token` argument, replace ``Requires the `domains.dns:update` and `domains.domain:read` scopes.`` with:
+
+```markdown
+Requires the `domains.domain:read` scope, the `domains.dns:update` scope to manage records, and the `domains.nameserver:update` scope to change nameservers.
+```
+
+Do not change the description in `internal/provider/provider.go`: it must stay identical to the one in the frozen `plugin/godaddy/provider.go`.
 
 In the "Import" section, replace the paragraph that starts "Both resources can import" with:
 
@@ -1723,10 +1799,11 @@ Spec coverage, section "Resource: `godaddy_domain_nameservers`" and its tests:
 | Poll every 10 s, at most 12, stop on cancel | `TestChangeNameservers` |
 | Timeout and poll error: state saved, warning | `TestChangeNameservers`; `timeoutKeepsState` |
 | First read after a change not trusted; case and order ignored | `f.lag`; the fake stores upper case, reversed |
-| 409 and 422 returned with GoDaddy's message | `a refused change is an error` |
+| 409 and 422 returned with GoDaddy's message | `a refused change is an error`, one case each for 409, 422 `MISSING_NAME_SERVER` and 422 `INVALID_BODY` |
+| Warning when the configured nameservers are not GoDaddy's | `notServedByGoDaddy`; `TestNotServedByGoDaddy`. The call in `change` has no test: the test framework cannot read warnings |
 | Canonical form required | `TestDomainNameservers_validation` |
 | HTTPS only | `refusesAnUnencryptedBaseURL` |
-| Customer-prefixed import sends the shopper header | `TestDomainNameservers_customer` |
+| `customer` sends the shopper header on the change; customer-prefixed import | `TestDomainNameservers_customer` |
 | Drift shows in the plan | lifecycle test, third step |
 | Live test, restores at the end | Task 4 |
 | Page with example, import IDs, token scopes, the records warning | Task 5 |
