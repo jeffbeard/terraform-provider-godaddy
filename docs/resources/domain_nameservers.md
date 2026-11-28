@@ -51,7 +51,7 @@ both causes.
 |---|---|
 | Create | `GET /v1/domains/{domain}`. If the nameservers differ: `PATCH /v1/domains/{domain}`, then `GET` until the change shows |
 | Read | `GET /v1/domains/{domain}` |
-| Update | the same as create |
+| Update | `GET /v1/domains/{domain}`, then `PATCH /v1/domains/{domain}`, then `GET` until the change shows |
 | Destroy | none |
 | Import | `GET /v1/domains/{domain}` |
 
@@ -64,8 +64,9 @@ No request goes to a records path.
   The old ones are kept in `previous_nameservers`.
 - **Destroy changes nothing.** There is no such thing as a domain without nameservers, and putting
   the old ones back on destroy could take a working domain offline. Destroy removes the resource
-  from state and warns with the nameservers that stay in place. To go back, set `nameservers` to
-  the values in `previous_nameservers` and apply.
+  from state and warns with the nameservers that stay in place and the ones in
+  `previous_nameservers`. To go back, set `nameservers` to the values in `previous_nameservers`
+  and apply, before you destroy the resource.
 - **`previous_nameservers` is for going back by hand.** It holds the nameservers found when the
   resource was created and never changes afterwards. It is empty after an import. Replacing the
   resource, for example by changing `domain` or `customer`, records it again. When create finds
@@ -78,7 +79,8 @@ No request goes to a records path.
   sees the change, at most 12 times. If it does not see it, the apply still succeeds, with a
   warning: GoDaddy accepted the change. The next plan shows whether it has become visible.
 - **Nothing is sent when the nameservers are already right.** A create whose nameservers are the
-  ones the domain already has sends no change and does not wait.
+  ones the domain already has sends no change and does not wait. An update always sends its
+  change.
 - **GoDaddy can refuse.** It refuses fewer than two nameservers, a hostname whose top-level domain
   does not exist, and domains that are not eligible for a change. The error carries GoDaddy's
   message. Whether GoDaddy checks that a nameserver exists or serves the zone is not known.

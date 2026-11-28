@@ -58,7 +58,7 @@ func notServedByGoDaddy(domain string, nameservers []string) []notice {
 	}
 	return []notice{{
 		"These nameservers are not GoDaddy's",
-		fmt.Sprintf("The nameservers of %s are now %s. None of them is GoDaddy's, so the DNS records held at GoDaddy for this domain are not being served. The new DNS host must already serve the zone.",
+		fmt.Sprintf("The nameservers set for %s are %s. None of them is GoDaddy's, so the DNS records held at GoDaddy for this domain are not served once the change takes effect. The new DNS host must already serve the zone.",
 			domain, strings.Join(nameservers, ", ")),
 	}}
 }
@@ -81,11 +81,16 @@ func readNameservers(ctx context.Context, client *api.Client, customer, domain s
 // GoDaddy's reads show them. It returns the nameservers it found first, in
 // canonical form. Create stores those; update ignores them.
 //
+// With adopt, nothing is sent when the nameservers found first are already
+// want. Only create passes it. Anything that undoes an earlier change must
+// not: a read made soon after a change still shows the old nameservers, so
+// "already what is wanted" can be a stale answer.
+//
 // Once GoDaddy has accepted the change there is no error result, only
 // notices. An error would leave a create without state. The next apply would
 // then create again and record the new nameservers as the previous ones, and
 // the value kept for rollback would be lost.
-func changeNameservers(ctx context.Context, client *api.Client, customer, domain string, want []string) (previous []string, notices []notice, err error) {
+func changeNameservers(ctx context.Context, client *api.Client, customer, domain string, want []string, adopt bool) (previous []string, notices []notice, err error) {
 	unlock := nameserverLocks.lock(customer + "/" + domain)
 	defer unlock()
 
@@ -93,7 +98,7 @@ func changeNameservers(ctx context.Context, client *api.Client, customer, domain
 	if err != nil {
 		return nil, nil, err
 	}
-	if sameNameservers(previous, want) {
+	if adopt && sameNameservers(previous, want) {
 		// Nothing to change, so nothing to send and nothing to wait for.
 		return previous, nil, nil
 	}
@@ -136,10 +141,14 @@ func waitForNameservers(ctx context.Context, client *api.Client, customer, domai
 // leftInPlace is the warning destroy gives. Destroy sends nothing: there is
 // no such thing as a domain without nameservers, and moving a live domain's
 // delegation on destroy would take it offline.
-func leftInPlace(domain string, nameservers []string) notice {
+func leftInPlace(domain string, nameservers, previous []string) notice {
+	before := "This resource was imported, so it did not record the nameservers the domain had before."
+	if len(previous) > 0 {
+		before = "When this resource was created they were " + strings.Join(previous, ", ") + "."
+	}
 	return notice{
 		"The nameservers were not changed",
-		fmt.Sprintf("Destroying godaddy_domain_nameservers only stops Terraform managing the nameservers of %s. They are still %s. To change them, do it in GoDaddy's console or with another godaddy_domain_nameservers resource.",
-			domain, strings.Join(nameservers, ", ")),
+		fmt.Sprintf("Destroying godaddy_domain_nameservers only stops Terraform managing the nameservers of %s. They are still %s. %s To change them, do it in GoDaddy's console or with another godaddy_domain_nameservers resource.",
+			domain, strings.Join(nameservers, ", "), before),
 	}
 }

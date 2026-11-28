@@ -493,9 +493,10 @@ resource "godaddy_domain_nameservers" "example" {
   present, `customer` to state, then reads. The resource's `id` is always the bare domain,
   whichever form was imported. `previous_nameservers` is empty after import.
 
-As built, three details differ from the list above. Create and update send no `SetNameservers`
-and do not wait when the nameservers read first already equal the requested set: what GoDaddy
-answers to a change that changes nothing is not known, and there is nothing to wait for. A
+As built, three details differ from the list above. Create sends no `SetNameservers` and does
+not wait when the nameservers read first already equal the requested set: what GoDaddy answers to
+a change that changes nothing is not known, and there is nothing to wait for. Update always
+sends, because a read made soon after an earlier change can still show the old nameservers. A
 `SetNameservers` that fails returns an error that names the nameservers read before it, because
 the change may have been applied although it reported failure. Delete does not check the base URL
 or the client, since it sends nothing and refusing would only stop the resource leaving state.

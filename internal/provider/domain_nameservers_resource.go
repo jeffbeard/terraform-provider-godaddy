@@ -152,7 +152,7 @@ func (r *domainNameserversResource) ValidateConfig(ctx context.Context, req reso
 
 // change is create and update: both set the nameservers and wait. It returns
 // the nameservers found before the change.
-func (r *domainNameserversResource) change(ctx context.Context, plan domainNameserversModel, diags *diag.Diagnostics) (previous []string, ok bool) {
+func (r *domainNameserversResource) change(ctx context.Context, plan domainNameserversModel, adopt bool, diags *diag.Diagnostics) (previous []string, ok bool) {
 	if !r.data.ready(nameserversType, diags) {
 		return nil, false
 	}
@@ -167,7 +167,7 @@ func (r *domainNameserversResource) change(ctx context.Context, plan domainNames
 		return nil, false
 	}
 
-	previous, notices, err := changeNameservers(ctx, r.data.client, plan.Customer.ValueString(), plan.Domain.ValueString(), want)
+	previous, notices, err := changeNameservers(ctx, r.data.client, plan.Customer.ValueString(), plan.Domain.ValueString(), want, adopt)
 	if err != nil {
 		diags.AddError("Could not change the nameservers", err.Error())
 		return nil, false
@@ -183,7 +183,7 @@ func (r *domainNameserversResource) Create(ctx context.Context, req resource.Cre
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	previous, ok := r.change(ctx, plan, &resp.Diagnostics)
+	previous, ok := r.change(ctx, plan, true, &resp.Diagnostics)
 	if !ok {
 		return
 	}
@@ -221,7 +221,7 @@ func (r *domainNameserversResource) Update(ctx context.Context, req resource.Upd
 		return
 	}
 	// previous_nameservers is already in the plan, copied from state.
-	if _, ok := r.change(ctx, plan, &resp.Diagnostics); !ok {
+	if _, ok := r.change(ctx, plan, false, &resp.Diagnostics); !ok {
 		return
 	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
@@ -234,9 +234,10 @@ func (r *domainNameserversResource) Delete(ctx context.Context, req resource.Del
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	var remaining []string
+	var remaining, previous []string
 	resp.Diagnostics.Append(state.Nameservers.ElementsAs(ctx, &remaining, false)...)
-	addNotices(&resp.Diagnostics, []notice{leftInPlace(state.Domain.ValueString(), remaining)})
+	resp.Diagnostics.Append(state.Previous.ElementsAs(ctx, &previous, false)...)
+	addNotices(&resp.Diagnostics, []notice{leftInPlace(state.Domain.ValueString(), remaining, previous)})
 }
 
 // ImportState accepts domain, or customer/domain for a reseller. It only

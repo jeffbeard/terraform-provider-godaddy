@@ -47,7 +47,7 @@ func TestAccDomainNameservers_live(t *testing.T) {
 		t.Fatalf("%s is already delegated to GODADDY_ACC_NAMESERVERS, so the test would change nothing", domain)
 	}
 	t.Cleanup(func() {
-		_, notices, err := changeNameservers(context.Background(), client, "", domain, original)
+		_, notices, err := changeNameservers(context.Background(), client, "", domain, original, false)
 		if err != nil {
 			t.Errorf("RESTORE FAILED. Set the nameservers of %s back to %s by hand. %s", domain, strings.Join(original, ", "), err)
 		}

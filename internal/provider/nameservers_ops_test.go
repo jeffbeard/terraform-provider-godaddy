@@ -54,7 +54,7 @@ func TestChangeNameservers(t *testing.T) {
 	t.Run("a stale read does not end the wait", func(t *testing.T) {
 		f := nameserverFake(t)
 		f.lag = 2
-		previous, notices, err := changeNameservers(ctx, f.client(t), "", fakeDomain, awsNS)
+		previous, notices, err := changeNameservers(ctx, f.client(t), "", fakeDomain, awsNS, true)
 		if err != nil || len(notices) != 0 {
 			t.Fatalf("err = %v, notices = %v", err, notices)
 		}
@@ -75,7 +75,7 @@ func TestChangeNameservers(t *testing.T) {
 
 	t.Run("nothing is sent when the nameservers are already right", func(t *testing.T) {
 		f := nameserverFake(t)
-		previous, notices, err := changeNameservers(ctx, f.client(t), "", fakeDomain, []string{"ns02.domaincontrol.com", "ns01.domaincontrol.com"})
+		previous, notices, err := changeNameservers(ctx, f.client(t), "", fakeDomain, []string{"ns02.domaincontrol.com", "ns01.domaincontrol.com"}, true)
 		if err != nil || len(notices) != 0 || !reflect.DeepEqual(previous, goDaddyNS) {
 			t.Fatalf("previous = %v, notices = %v, err = %v", previous, notices, err)
 		}
@@ -87,7 +87,7 @@ func TestChangeNameservers(t *testing.T) {
 	t.Run("a change that never shows gives a warning after 12 polls", func(t *testing.T) {
 		f := nameserverFake(t)
 		f.lag = 1000
-		previous, notices, err := changeNameservers(ctx, f.client(t), "", fakeDomain, awsNS)
+		previous, notices, err := changeNameservers(ctx, f.client(t), "", fakeDomain, awsNS, true)
 		if err != nil || !reflect.DeepEqual(previous, goDaddyNS) {
 			t.Fatalf("previous = %v, err = %v; a timeout must not lose the previous nameservers", previous, err)
 		}
@@ -104,7 +104,7 @@ func TestChangeNameservers(t *testing.T) {
 		f.reply("GET "+domainPath,
 			fakeReply{status: http.StatusOK, body: `{"nameServers":["ns01.domaincontrol.com","ns02.domaincontrol.com"]}`},
 			fakeReply{status: http.StatusForbidden, body: problemJSON("ACCESS_DENIED", "no")})
-		previous, notices, err := changeNameservers(ctx, f.client(t), "", fakeDomain, awsNS)
+		previous, notices, err := changeNameservers(ctx, f.client(t), "", fakeDomain, awsNS, true)
 		if err != nil || !reflect.DeepEqual(previous, goDaddyNS) {
 			t.Fatalf("previous = %v, err = %v", previous, err)
 		}
@@ -126,7 +126,7 @@ func TestChangeNameservers(t *testing.T) {
 				time.AfterFunc(20*time.Millisecond, cancel)
 			}
 		}
-		_, notices, err := changeNameservers(cancelled, f.client(t), "", fakeDomain, awsNS)
+		_, notices, err := changeNameservers(cancelled, f.client(t), "", fakeDomain, awsNS, true)
 		if err != nil || len(notices) != 1 || !strings.Contains(notices[0].Detail, "cancelled") {
 			t.Errorf("notices = %v, err = %v", notices, err)
 		}
@@ -141,7 +141,7 @@ func TestChangeNameservers(t *testing.T) {
 		for message, reply := range refusals {
 			f := nameserverFake(t)
 			f.reply("PATCH "+domainPath, reply)
-			_, _, err := changeNameservers(ctx, f.client(t), "", fakeDomain, awsNS)
+			_, _, err := changeNameservers(ctx, f.client(t), "", fakeDomain, awsNS, true)
 			if err == nil || !strings.Contains(err.Error(), message) || !strings.Contains(err.Error(), "ns01.domaincontrol.com, ns02.domaincontrol.com") {
 				t.Errorf("err = %v, want GoDaddy's message %q and the nameservers found before", err, message)
 			}
@@ -153,7 +153,7 @@ func TestChangeNameservers(t *testing.T) {
 
 	t.Run("a failed first read sends no change", func(t *testing.T) {
 		f := nameserverFake(t)
-		_, _, err := changeNameservers(ctx, f.client(t), "", "unknown.example", awsNS)
+		_, _, err := changeNameservers(ctx, f.client(t), "", "unknown.example", awsNS, true)
 		if err == nil || !strings.Contains(err.Error(), "does not know the domain unknown.example") {
 			t.Errorf("err = %v", err)
 		}
@@ -203,7 +203,7 @@ func TestTwoNameserverChangesDoNotInterleave(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			previous, _, err := changeNameservers(context.Background(), f.client(t), "", fakeDomain, want)
+			previous, _, err := changeNameservers(context.Background(), f.client(t), "", fakeDomain, want, true)
 			if err != nil {
 				t.Error(err)
 			}
@@ -223,9 +223,12 @@ func TestTwoNameserverChangesDoNotInterleave(t *testing.T) {
 }
 
 func TestLeftInPlaceNamesTheNameservers(t *testing.T) {
-	n := leftInPlace(fakeDomain, awsNS)
-	if !strings.Contains(n.Detail, "ns-1.awsdns-01.org, ns-2.awsdns-02.net") || !strings.Contains(n.Detail, fakeDomain) {
+	n := leftInPlace(fakeDomain, awsNS, goDaddyNS)
+	if !strings.Contains(n.Detail, "ns-1.awsdns-01.org, ns-2.awsdns-02.net") || !strings.Contains(n.Detail, fakeDomain) || !strings.Contains(n.Detail, "created they were ns01.domaincontrol.com, ns02.domaincontrol.com") {
 		t.Errorf("detail = %q", n.Detail)
+	}
+	if n := leftInPlace(fakeDomain, awsNS, nil); !strings.Contains(n.Detail, "was imported") {
+		t.Errorf("detail after an import = %q", n.Detail)
 	}
 }
 
@@ -234,7 +237,32 @@ func TestNotServedByGoDaddy(t *testing.T) {
 		t.Errorf("one GoDaddy nameserver is enough, got %v", got)
 	}
 	got := notServedByGoDaddy(fakeDomain, awsNS)
-	if len(got) != 1 || !strings.Contains(got[0].Detail, "not being served") || !strings.Contains(got[0].Detail, awsNS[0]) {
+	if len(got) != 1 || !strings.Contains(got[0].Detail, "are not served") || !strings.Contains(got[0].Detail, awsNS[0]) {
 		t.Errorf("got %v, want one warning that names the nameservers", got)
+	}
+}
+
+// Without adopt a change is sent even when the read says there is nothing to
+// change: straight after an earlier change that read is stale.
+func TestChangeNameserversWithoutAdoptAlwaysSends(t *testing.T) {
+	fastPolls(t)
+	f := nameserverFake(t)
+	f.lag = nameserverPolls + 1 // the first change never shows during its wait
+	client := f.client(t)
+	if _, notices, err := changeNameservers(context.Background(), client, "", fakeDomain, awsNS, false); err != nil || len(notices) != 1 {
+		t.Fatalf("notices = %v, err = %v, want the change accepted and not confirmed", notices, err)
+	}
+	f.mu.Lock()
+	f.lag = 0
+	f.mu.Unlock()
+	// Reads still show GoDaddy's nameservers, but the domain is on its way to awsNS.
+	if _, _, err := changeNameservers(context.Background(), client, "", fakeDomain, goDaddyNS, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.count("PATCH " + domainPath); got != 2 {
+		t.Errorf("%d changes sent, want 2: the second must not be skipped on a stale read", got)
+	}
+	if found, _ := readNameservers(context.Background(), client, "", fakeDomain); !sameNameservers(found, goDaddyNS) {
+		t.Errorf("the domain ended on %v, want %v", found, goDaddyNS)
 	}
 }
