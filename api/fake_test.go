@@ -59,7 +59,7 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set(k, v)
 	}
 	w.WriteHeader(next.status)
-	io.WriteString(w, next.body)
+	_, _ = io.WriteString(w, next.body)
 }
 
 // testClient returns a client pointed at the fake, with the one-second

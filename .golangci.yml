@@ -1,0 +1,14 @@
+# golangci-lint v2 configuration. Run it with `make lint`.
+version: "2"
+linters:
+  default: standard
+  exclusions:
+    # Frozen code. godaddy_domain_record and the client calls it uses keep
+    # their 1.10.0 behaviour until 2.0.0, so findings there are not fixed and
+    # not reported. New code lives in internal/provider and in the other api
+    # files, and is linted.
+    paths:
+      - plugin/godaddy
+      - api/client.go
+      - api/domains.go
+      - api/types.go

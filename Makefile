@@ -1,4 +1,4 @@
-.PHONY: docs local
+.PHONY: docs lint local
 # ==================== [START] Global Variable Declaration =================== #
 SHELL := /bin/bash
 # 'shell' removes newlines
@@ -22,6 +22,9 @@ export
 
 docs:
 	@go generate
+
+lint:
+	golangci-lint run ./...
 
 local:
 	go build -o $(BINARY) -ldflags='-s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT)' .

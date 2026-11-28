@@ -96,7 +96,7 @@ func (c *Client) attempt(ctx context.Context, customerID, method, path string, p
 	if err != nil {
 		return 0, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	respBody, readErr := io.ReadAll(resp.Body)
 
 	tflog.Debug(ctx, "GoDaddy request", map[string]interface{}{
