@@ -4,6 +4,10 @@ import (
 	"context"
 	"net/http"
 	"testing"
+	"time"
+
+	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/n3integration/terraform-provider-godaddy/api"
 )
 
 func TestBaseURLProblem(t *testing.T) {
@@ -87,16 +91,47 @@ func TestKeyedMutexSerialisesOneKeyOnly(t *testing.T) {
 	}()
 	<-other // a different key is not blocked
 
+	started := make(chan struct{})
 	same := make(chan struct{})
 	go func() {
+		close(started)
 		locks.lock("a")()
 		close(same)
 	}()
+	<-started
+	// Give the goroutine time to take the lock if nothing is stopping it.
 	select {
 	case <-same:
 		t.Fatal("the same key was locked twice at once")
-	default:
+	case <-time.After(100 * time.Millisecond):
 	}
 	unlockA()
 	<-same
+}
+
+// Every operation of the resource calls ready first, so this is the check
+// that none of them sends a request over an unencrypted connection.
+func TestReadyRefusesBeforeAnyRequest(t *testing.T) {
+	client, err := api.NewClient("https://api.godaddy.com", api.Credentials{Token: "tok"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name string
+		data *providerData
+		want bool
+	}{
+		{"configured, HTTPS", &providerData{client: client, baseURL: "https://api.godaddy.com"}, true},
+		{"configured, this machine", &providerData{client: client, baseURL: "http://127.0.0.1:8080"}, true},
+		{"plain HTTP to another host", &providerData{client: client, baseURL: "http://api.godaddy.com"}, false},
+		{"no client", &providerData{baseURL: "https://api.godaddy.com"}, false},
+		{"not configured", nil, false},
+	}
+	for _, tc := range cases {
+		var diags diag.Diagnostics
+		r := &dnsRecordResource{data: tc.data}
+		if got := r.ready(&diags); got != tc.want || diags.HasError() == tc.want {
+			t.Errorf("%s: ready = %v with errors %v, want ready = %v", tc.name, got, diags.Errors(), tc.want)
+		}
+	}
 }

@@ -44,8 +44,13 @@ func zoneExcept(t *testing.T, client *api.Client, domain, name string) []string 
 // TF_ACC is exactly "1", GODADDY_API_TOKEN holds a token, and
 // GODADDY_ACC_DOMAIN names a domain that nothing depends on. There is no
 // default domain. It creates, changes, imports and destroys one TXT group
-// under a random _tfacc- name, and fails if any other record in the zone is
-// different afterwards.
+// and one SRV group under a random _tfacc- name, and fails if any other
+// record in the zone is different afterwards.
+//
+// The SRV group is there because it is read differently from every other
+// type: from the whole-zone list, filtered by type and name. No probe saw an
+// SRV record in that list, so this test is the first check that the read
+// finds what the resource wrote.
 func TestAccDNSRecord_live(t *testing.T) {
 	domain, token := os.Getenv("GODADDY_ACC_DOMAIN"), os.Getenv("GODADDY_API_TOKEN")
 	if os.Getenv("TF_ACC") != "1" || domain == "" || token == "" {
@@ -58,13 +63,17 @@ func TestAccDNSRecord_live(t *testing.T) {
 
 	name := accPrefix + acctest.RandStringFromCharSet(8, acctest.CharSetAlphaNum)
 	const address = "godaddy_dns_record.acc"
+	const srvAddress = "godaddy_dns_record.srv"
 	body := func(ttl int, values ...string) string {
 		var records strings.Builder
 		for _, v := range values {
 			fmt.Fprintf(&records, "\n  record {\n    data = %q\n  }", v)
 		}
-		return fmt.Sprintf("resource \"godaddy_dns_record\" \"acc\" {\n  domain = %q\n  type   = \"TXT\"\n  name   = %q\n  ttl    = %d\n%s\n}\n",
+		txt := fmt.Sprintf("resource \"godaddy_dns_record\" \"acc\" {\n  domain = %q\n  type   = \"TXT\"\n  name   = %q\n  ttl    = %d\n%s\n}\n",
 			domain, name, ttl, records.String())
+		srv := fmt.Sprintf("resource \"godaddy_dns_record\" \"srv\" {\n  domain = %q\n  type   = \"SRV\"\n  name   = %q\n  ttl    = %d\n\n  record {\n    data     = \"sip.example.net\"\n    priority = 1\n    weight   = 0\n    port     = 5060\n    service  = \"_sip\"\n    protocol = \"_tcp\"\n  }\n}\n",
+			domain, name, ttl)
+		return txt + "\n" + srv
 	}
 
 	before := zoneExcept(t, client, domain, name)
@@ -79,6 +88,8 @@ func TestAccDNSRecord_live(t *testing.T) {
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr(address, "id", domain+"/TXT/"+name),
 					resource.TestCheckResourceAttr(address, "record.#", "1"),
+					resource.TestCheckResourceAttr(srvAddress, "id", domain+"/SRV/"+name),
+					resource.TestCheckResourceAttr(srvAddress, "record.#", "1"),
 				),
 			},
 			{
@@ -94,6 +105,12 @@ func TestAccDNSRecord_live(t *testing.T) {
 				ImportStateId:     domain + "/TXT/" + name,
 				ImportStateVerify: true,
 			},
+			{
+				ResourceName:      srvAddress,
+				ImportState:       true,
+				ImportStateId:     domain + "/SRV/" + name,
+				ImportStateVerify: true,
+			},
 		},
 	})
 
@@ -101,7 +118,9 @@ func TestAccDNSRecord_live(t *testing.T) {
 	if !reflect.DeepEqual(before, after) {
 		t.Errorf("records other than those at %s changed\nbefore: %v\nafter:  %v", name, before, after)
 	}
-	if left, err := client.GetRecordGroup(t.Context(), "", domain, "TXT", name); err != nil || len(left) != 0 {
-		t.Errorf("the test group was not destroyed: %+v, err = %v", left, err)
+	for _, recordType := range []string{"TXT", "SRV"} {
+		if left, err := client.GetRecordGroup(t.Context(), "", domain, recordType, name); err != nil || len(left) != 0 {
+			t.Errorf("the %s test group was not destroyed: %+v, err = %v", recordType, left, err)
+		}
 	}
 }

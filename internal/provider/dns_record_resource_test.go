@@ -279,9 +279,11 @@ resource "godaddy_dns_record" "dmarc" {
 				ImportStatePersist: true,
 			},
 			{
-				// The imported state matches the configuration.
-				Config:   config(f.URL, body),
-				PlanOnly: true,
+				// The imported state matches the configuration: applying
+				// it changes nothing. (Not PlanOnly: the test framework
+				// skips Check on a plan-only step.)
+				Config:           config(f.URL, body),
+				ConfigPlanChecks: expectAction(address, plancheck.ResourceActionNoop),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr(address, "id", "example.org/TXT/_dmarc"),
 					resource.TestCheckResourceAttr(address, "customer", "1234"),
@@ -485,9 +487,11 @@ func TestDNSRecord_readErrorsKeepTheResource(t *testing.T) {
 			failing(fakeReply{status: 401}, `domains\.domain:read`),
 			{
 				// The resource is still in state, and nothing has changed.
-				Config:   config(f.URL, wwwConfig),
-				PlanOnly: true,
-				Check:    resource.TestCheckResourceAttr("godaddy_dns_record.www", "id", "example.org/A/www"),
+				// (Not PlanOnly: the test framework skips Check on a
+				// plan-only step.)
+				Config:           config(f.URL, wwwConfig),
+				ConfigPlanChecks: expectAction("godaddy_dns_record.www", plancheck.ResourceActionNoop),
+				Check:            resource.TestCheckResourceAttr("godaddy_dns_record.www", "id", "example.org/A/www"),
 			},
 		},
 	})
