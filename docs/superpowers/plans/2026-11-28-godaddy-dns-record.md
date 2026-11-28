@@ -12,6 +12,8 @@
 
 ---
 
+> **Status: executed on 2026-11-28**, on branch `feat/godaddy-dns-record`. A final review of the finished branch then changed a few things that this plan does not show: list reads reject an answer that is not a JSON array (`api/records.go`), the live test also manages an SRV group, three tests were tightened, and some documentation wording was narrowed. Where this plan and the repository differ, the repository is right.
+
 ## Read this first
 
 **Every code block in this plan was built and run before the plan was written**, in a scratch copy of the repository at commit `1492020`: `go build ./...`, `go vet ./...`, `go test -race -count=1 ./...` and `golangci-lint run ./...` all passed, with Terraform 1.16.0, and the resource tests also passed with OpenTofu 1.13.10. Copy the code as written. If a step fails, the likely cause is a typing slip or a changed dependency, not the design; stop and report it rather than redesigning.

@@ -79,7 +79,7 @@ func (r *dnsRecordResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 	replace := []planmodifier.String{stringplanmodifier.RequiresReplace()}
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "Manages every DNS record of one type at one name in a GoDaddy domain, for example all MX records at `@`. " +
-			"It reads and writes only that type and name. Records it does not declare are never changed. " +
+			"It reads and writes only that type and name. Records of other types, or at other names, are never changed. " +
 			"If records of this type already exist at this name, create fails and tells you how to import them.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{

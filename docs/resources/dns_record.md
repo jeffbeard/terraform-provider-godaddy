@@ -8,8 +8,11 @@ description: |-
 # godaddy_dns_record (Resource)
 
 Manages every DNS record of one type at one name in a GoDaddy domain: for example, all MX records
-at `@`, or the A records at `www`. It reads and writes that type and name only. Records it does
-not declare are never changed.
+at `@`, or the A records at `www`. It reads and writes that type and name only. Records of other
+types, or at other names, are never changed.
+
+Every record of that type at that name belongs to the resource. One that is not in the
+configuration is removed on the next apply.
 
 ## Example Usage
 
@@ -84,7 +87,7 @@ writes with the per-name endpoint, which replaces the records of one type at one
 | Before create | nothing is read | the group is read; if it has records, create fails and prints the import command |
 | Destroy | every CNAME in the zone is replaced by two defaults (GoDaddy's own `_domainconnect` record was seen to survive) | one `DELETE` on the same path |
 | Changing `domain` or `customer` | the same resource is pointed at another zone | the resource is replaced |
-| A value GoDaddy will refuse | found during apply, after other types have been written | found at plan time, before any request |
+| A value GoDaddy will refuse | found during apply, after other types have been written | most are found at plan time, before any request; one GoDaddy still refuses fails that single write and changes nothing |
 
 So with `godaddy_domain_record`, a configuration that declares one A record deletes every other A
 record in the zone, and the plan does not show it. `godaddy_dns_record` has no code that writes
@@ -175,9 +178,10 @@ moved {
   these records but no resolver sees them. The resource works as usual and adds a warning.
 - **TTL.** A group has one TTL, at least 600. If the records at GoDaddy have different TTLs, state
   holds the lowest and a warning lists them.
-- **Changes made elsewhere at the same moment.** Create reads the group and then writes it. A
-  record added in GoDaddy's console, or by another Terraform run, between those two requests is
-  overwritten.
+- **Changes made elsewhere.** Create reads the group and then writes it; a record added in
+  GoDaddy's console, or by another Terraform run, between those two requests is overwritten.
+  Update writes the whole group and destroy deletes it, so a record added at this type and name
+  since the last plan is removed by either.
 - **`baseurl`.** This resource refuses to run when the provider's `baseurl` is not HTTPS, unless it
   points at this machine.
 
